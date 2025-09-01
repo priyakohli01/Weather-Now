@@ -1,0 +1,225 @@
+<!--
+Weather Now — Single-file React + Tailwind App (No build tools needed)
+How to run:
+1) Save this file as index.html
+2) Open it in any modern browser (Chrome/Edge/Firefox)
+
+Tech:
+- React 18 via CDN + Babel Standalone for JSX
+- Tailwind CSS via CDN
+- Open-Meteo Geocoding + Forecast APIs (no auth)
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Weather Now</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root { --bg: #0b1220; --card: #111827; --muted: #9CA3AF; }
+    html, body { height: 100%; }
+    body { font-family: 'Inter', system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji"; background: linear-gradient(180deg, #0b1220, #0f172a); }
+  </style>
+</head>
+<body class="min-h-screen text-white selection:bg-indigo-500/40">
+  <div id="root"></div>
+
+  <!-- React + ReactDOM + Babel for in-browser JSX -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script type="text/babel">
+    const { useState, useMemo } = React;
+
+    // Map Open-Meteo weather codes → label + emoji
+    const WEATHER_CODE_MAP = {
+      0: { label: 'Clear sky', icon: '☀️' },
+      1: { label: 'Mainly clear', icon: '🌤️' },
+      2: { label: 'Partly cloudy', icon: '⛅' },
+      3: { label: 'Overcast', icon: '☁️' },
+      45: { label: 'Fog', icon: '🌫️' },
+      48: { label: 'Depositing rime fog', icon: '🌫️' },
+      51: { label: 'Drizzle: light', icon: '🌦️' },
+      53: { label: 'Drizzle: moderate', icon: '🌦️' },
+      55: { label: 'Drizzle: dense', icon: '🌧️' },
+      56: { label: 'Freezing drizzle: light', icon: '🌧️' },
+      57: { label: 'Freezing drizzle: dense', icon: '🌧️' },
+      61: { label: 'Rain: slight', icon: '🌦️' },
+      63: { label: 'Rain: moderate', icon: '🌧️' },
+      65: { label: 'Rain: heavy', icon: '⛈️' },
+      66: { label: 'Freezing rain: light', icon: '🌧️' },
+      67: { label: 'Freezing rain: heavy', icon: '🌧️' },
+      71: { label: 'Snow fall: slight', icon: '🌨️' },
+      73: { label: 'Snow fall: moderate', icon: '❄️' },
+      75: { label: 'Snow fall: heavy', icon: '❄️' },
+      77: { label: 'Snow grains', icon: '❄️' },
+      80: { label: 'Rain showers: slight', icon: '🌦️' },
+      81: { label: 'Rain showers: moderate', icon: '🌧️' },
+      82: { label: 'Rain showers: violent', icon: '⛈️' },
+      85: { label: 'Snow showers: slight', icon: '🌨️' },
+      86: { label: 'Snow showers: heavy', icon: '❄️' },
+      95: { label: 'Thunderstorm', icon: '⛈️' },
+      96: { label: 'Thunderstorm w/ hail: slight', icon: '⛈️' },
+      99: { label: 'Thunderstorm w/ hail: heavy', icon: '⛈️' }
+    };
+
+    function formatLocalTime(iso, tz) {
+      try {
+        const date = new Date(iso);
+        return date.toLocaleString(undefined, { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: true, weekday: 'short', day: '2-digit', month: 'short' });
+      } catch (e) { return iso; }
+    }
+
+    function App() {
+      const [city, setCity] = useState('');
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState('');
+      const [result, setResult] = useState(null); // { city, country, lat, lon, timezone, current }
+
+      const disabled = useMemo(() => !city.trim() || loading, [city, loading]);
+
+      async function fetchWeather(e) {
+        e?.preventDefault?.();
+        setError('');
+        setResult(null);
+        const q = city.trim();
+        if (!q) return;
+        setLoading(true);
+        try {
+          // 1) Geocode city → lat/lon
+          const geoRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=en&format=json`);
+          if (!geoRes.ok) throw new Error('Failed to lookup city');
+          const geo = await geoRes.json();
+          if (!geo.results || geo.results.length === 0) {
+            throw new Error('City not found. Try a different name.');
+          }
+          const place = geo.results[0];
+          const lat = place.latitude;
+          const lon = place.longitude;
+
+          // 2) Fetch current weather (timezone=auto for local time)
+          const wxRes = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,wind_speed_10m,weather_code&timezone=auto`);
+          if (!wxRes.ok) throw new Error('Failed to fetch weather');
+          const wx = await wxRes.json();
+
+          const current = wx.current || wx.current_weather || null; // support both schemas
+          if (!current) throw new Error('Weather data missing.');
+
+          setResult({
+            city: place.name,
+            country: place.country_code || place.country || '',
+            lat, lon,
+            timezone: wx.timezone || 'UTC',
+            current: {
+              temperature: current.temperature_2m ?? current.temperature,
+              windspeed: current.wind_speed_10m ?? current.windspeed,
+              weathercode: current.weather_code ?? current.weathercode,
+              time: current.time
+            }
+          });
+        } catch (err) {
+          setError(err.message || 'Something went wrong');
+        } finally {
+          setLoading(false);
+        }
+      }
+
+      return (
+        <div className="max-w-3xl mx-auto px-4 py-10">
+          <header className="mb-8">
+            <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight">Weather Now</h1>
+            <p className="text-slate-300 mt-2">Quickly check current conditions for any city. Powered by Open‑Meteo.</p>
+          </header>
+
+          <form onSubmit={fetchWeather} className="flex gap-3 items-center">
+            <div className="flex-1 relative">
+              <input
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder="Enter city (e.g., Melbourne, Delhi, Tokyo)"
+                className="w-full px-4 py-3 rounded-2xl bg-white/10 border border-white/10 backdrop-blur placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              />
+              {city && (
+                <button type="button" onClick={() => setCity('')} className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-slate-300 hover:text-white">
+                  ✕
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={disabled}
+              className={`px-5 py-3 rounded-2xl font-medium transition shadow ${disabled ? 'bg-indigo-500/40 cursor-not-allowed' : 'bg-indigo-500 hover:bg-indigo-600'}`}
+              aria-busy={loading}
+            >
+              {loading ? (
+                <span className="inline-flex items-center gap-2">
+                  <svg className="animate-spin h-5 w-5" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+                  </svg>
+                  Fetching…
+                </span>
+              ) : 'Get Weather'}
+            </button>
+          </form>
+
+          {error && (
+            <div className="mt-6 p-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-200">
+              {error}
+            </div>
+          )}
+
+          {result && (
+            <section className="mt-8">
+              <div className="rounded-3xl p-6 sm:p-8 bg-white/5 border border-white/10 shadow-xl">
+                <div className="flex items-center justify-between flex-wrap gap-3">
+                  <div>
+                    <h2 className="text-2xl font-semibold">
+                      {result.city}{result.country ? <span className="text-slate-300 font-normal">, {result.country}</span> : null}
+                    </h2>
+                    <p className="text-slate-300 text-sm mt-1">{result.lat.toFixed(2)}°, {result.lon.toFixed(2)}° • {result.timezone}</p>
+                  </div>
+                  <p className="text-slate-300 text-sm">Local time: <span className="font-medium text-white">{formatLocalTime(result.current.time, result.timezone)}</span></p>
+                </div>
+
+                <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="col-span-1 sm:col-span-2 rounded-2xl bg-black/20 p-5 border border-white/10">
+                    <div className="flex items-center gap-4">
+                      <div className="text-5xl sm:text-6xl font-semibold">
+                        {Math.round(result.current.temperature)}°
+                      </div>
+                      <div>
+                        <div className="text-xl">
+                          {WEATHER_CODE_MAP[result.current.weathercode]?.icon || '🌡️'}{' '}
+                          {WEATHER_CODE_MAP[result.current.weathercode]?.label || `Code ${result.current.weathercode}`}
+                        </div>
+                        <div className="text-slate-300 text-sm mt-1">Updated: {new Date(result.current.time).toLocaleTimeString()}</div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="rounded-2xl bg-black/20 p-5 border border-white/10">
+                    <div className="text-slate-300 text-sm">Wind</div>
+                    <div className="text-2xl font-semibold">{Math.round(result.current.windspeed)} km/h</div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          <footer className="mt-10 text-center text-slate-400 text-xs">
+            Built for Jamie — Outdoor Enthusiast. Data: Open‑Meteo APIs.
+          </footer>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
